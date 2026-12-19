@@ -9,7 +9,7 @@ storage:
   allow_offline_download: true
 
 onnx:
-  intra_op_num_threads: 4
+  intra_op_num_threads: 12 # Limit threads to prevent system freezes (tuned for Apple Silicon)
   inter_op_num_threads: 4
   use_gpu: false # Set to true to enable GPU acceleration
   # execution_provider: "coreml" # Options: cuda, coreml, directml, tensorrt
@@ -43,7 +43,7 @@ models:
       enabled: true
     - name: "all-minilm"
       source_repo: "Xenova/all-MiniLM-L6-v2"
-      model_file: "model.onnx"
+      model_file: "onnx/model.onnx"
       pooling: "mean"
       dim: 384
       description: "Standard symmetric embedding for comparison"
@@ -51,7 +51,7 @@ models:
     - name: "nomic-ai/nomic-embed-text-v1.5"
       aliases: ["nomic-embed-text"]
       source_repo: "nomic-ai/nomic-embed-text-v1.5"
-      model_file: "model.onnx"
+      model_file: "onnx/model.onnx"
       dim: 768
       description: "Ollama default - High performance, long context"
       query_prefix: "search_query: "

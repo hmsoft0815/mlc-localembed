@@ -343,6 +343,16 @@ func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
 	}
 
 	fullOnnxPath := filepath.Join(path, onnxFile)
+	// The preloader normalizes HF sub-paths (e.g. "onnx/model.onnx") and
+	// stores the file flat in the cache root, so fall back to the plain
+	// base name when the nested path does not exist locally.
+	if _, err := os.Stat(fullOnnxPath); err != nil {
+		if flat := filepath.Join(path, filepath.Base(onnxFile)); flat != fullOnnxPath {
+			if _, err2 := os.Stat(flat); err2 == nil {
+				fullOnnxPath = flat
+			}
+		}
+	}
 
 	newEmb, err := NewCustomEmbedderWithFile(path, fullOnnxPath, dim, intra, inter, useGPU, gpuEP)
 	if err != nil {
