@@ -4,6 +4,9 @@
 
 # mlc-localembed v0.3.7
 
+> **[mlcgo.eu](https://mlcgo.eu)** — Werkzeuge, Bibliotheken und Handbücher
+
+
 [![Go Version](https://img.shields.io/github/go-mod/go-version/hmsoft0815/mlc-localembed)](https://golang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Air Gapped](https://img.shields.io/badge/Sicherheit-Air--Gapped-blue.svg)](#motivation)
@@ -14,7 +17,7 @@ LocalEmbed ist ein leistungsstarker Go-basierter Dienst zur Erzeugung von Textei
 
 LocalEmbed läuft nahezu überall:
 - **macOS**: Native Unterstützung für Apple Silicon (M1, M2, M3, M4, M5) und Intel Macs.
-- **Windows**: Volle Unterstützung mit einer speziellen System-Tray-Anwendung zur einfachen Verwaltung.
+- **Windows**: Volle Unterstützung via NSIS-Installer und `start.bat`-Launcher im Vordergrund.
 - **Linux**: Getestet auf Ubuntu Server (x64), aber kompatibel mit den meisten modernen Distributionen.
 
 ## Hardware & Performance
@@ -41,12 +44,10 @@ Zur Validierung der CPU-First-Strategie haben wir die Embedding-Latenz auf einem
 
 **Ergebnis:** Für kleine Embedding-Modelle gewinnt die CPU deutlich — mit den Standard-4-Threads rund 2× schneller als CoreML, mit 12 Threads rund 5× schneller. Bei dieser Modellgröße kosten die Graph-Partitionierung und der CPU↔GPU-Datentransfer bei CoreML mehr, als die GPU beim Rechnen spart. Die GPU-Beschleunigung ist deshalb standardmäßig deaktiviert; auf Apple Silicon empfehlen wir stattdessen `intra_op_num_threads: 12` (Default in der `config.yaml`). Auf Xeon-Systemen mit vielen Kernen die Thread-Grenze niedrig halten (siehe Technische Hinweise unten).
 
-## Benutzeroberfläche (GUI)
+## Server-Verwaltung
 
-Unter **Windows** und **macOS** enthält LocalEmbed eine leichtgewichtige **System-Tray-Anwendung**.
-- **Einfache Verwaltung**: Starten und Stoppen des Servers mit einem Klick aus der Taskleiste/Menüleiste.
-- **Statusüberwachung**: Sehen Sie auf einen Blick, ob die API online (🟢) oder offline (🔴) ist.
-- **Integrierte Werkzeuge**: Schneller Zugriff auf Server-Logs und den Modell-Downloader (Preloader).
+- **macOS**: Native Swift-Statusbar-App samt `launchd`-Hintergrunddienst.
+- **Windows**: Server im Vordergrund über `start.bat` starten; für Autostart den Windows-Taskscheduler oder einen Service-Wrapper wie nssm verwenden.
 
 ## Motivation
 
@@ -209,3 +210,8 @@ LocalEmbed konzentriert sich darauf, den notwendigen "Klebstoff" bereitzustellen
 ## Lizenz
 
 MIT - Copyright (c) 2026 Michael Lechner
+
+<!-- mlcai-private -->
+## Projektdokumentation (`.mlcai/`)
+
+`.mlcai/` ist ein **privates Git-Submodul**: interne Planung, Backlog und Arbeitsnotizen, gepflegt mit dem MLC Doc Hub. Es ist nicht öffentlich zugänglich — **ohne** `--recurse-submodules` klonen; für den Build wird es nicht gebraucht. Links nach `.mlcai/` funktionieren nur mit Zugriff (`git submodule update --init .mlcai`).

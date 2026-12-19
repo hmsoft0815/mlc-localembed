@@ -4,6 +4,9 @@
 
 # mlc-localembed v1.0.2
 
+> **[mlcgo.eu](https://mlcgo.eu)** — tools, libraries and manuals
+
+
 [![Go Version](https://img.shields.io/github/go-mod/go-version/hmsoft0815/mlc-localembed)](https://golang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Air Gapped](https://img.shields.io/badge/Security-Air--Gapped-blue.svg)](#motivation)
@@ -14,7 +17,7 @@ LocalEmbed is a high-performance Go-based service for generating text embeddings
 
 LocalEmbed is designed to run virtually anywhere:
 - **macOS**: Native support for Apple Silicon (M1, M2, M3, M4, M5) and Intel Macs.
-- **Windows**: Full support with a dedicated System Tray application for easy management.
+- **Windows**: Full support via NSIS installer and a `start.bat` foreground launcher.
 - **Linux**: Tested on Ubuntu Server (x64), but compatible with most modern distributions.
 
 ## Hardware & Performance
@@ -41,12 +44,10 @@ To validate the CPU-first strategy, we benchmarked embedding latency on an Apple
 
 **Result:** For small embedding models the CPU wins clearly — about 2× faster than CoreML with the default 4 threads, and about 5× faster with 12 threads. At this model size, CoreML's graph partitioning and CPU↔GPU data transfer cost more than the GPU saves on compute. GPU acceleration is therefore off by default; on Apple Silicon we recommend `intra_op_num_threads: 12` (the default in `config.yaml`) instead. On high-core-count Xeon systems, keep the thread limit low (see Technical Notes below).
 
-## User Interface (GUI)
+## Server Management
 
-On **Windows** and **macOS**, LocalEmbed includes a lightweight **System Tray Application**. 
-- **Easy Management**: Start and stop the server with a single click from your taskbar/menubar.
-- **Status Monitoring**: See at a glance if the API is online (🟢) or offline (🔴).
-- **Integrated Tools**: Quick access to server logs and the model preloader.
+- **macOS**: Native Swift Status Bar App plus `launchd` background service.
+- **Windows**: Start the server in the foreground via `start.bat`; for autostart use Windows Task Scheduler or a service wrapper such as nssm.
 
 ## Validation & Accuracy
 
@@ -345,3 +346,15 @@ LocalEmbed focuses on providing the necessary "glue" (Ollama-compatible API, thr
 ## License
 
 MIT - Copyright (c) 2026 Michael Lechner
+
+<!-- mlcai-private -->
+## Project documentation (`.mlcai/`)
+
+`.mlcai/` is a **private git submodule**: internal planning, backlog and work notes, maintained with the MLC Doc Hub. It is not publicly accessible — clone **without** `--recurse-submodules`; the build does not need it. Links into `.mlcai/` only work with access (`git submodule update --init .mlcai`).
+
+## Who is "Claude" in the commits?
+
+Some commits in this repository are co-authored by Claude, Anthropic's AI
+model. It helps write code, keeps our documentation and backlog up to date and
+digs through failing builds — every change is reviewed before it is merged.
+We don't hide it: [how we work with Claude](https://mlcgo.eu/ai/en.html).
