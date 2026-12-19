@@ -25,6 +25,22 @@ Standardmäßig nutzt LocalEmbed **ausschließlich die CPU**. Für die meisten E
 ### Optionale GPU-Beschleunigung
 Obwohl die CPU der Standard ist, kann die GPU-Beschleunigung (CUDA, CoreML, DirectML) über die `config.yaml` oder Kommandozeilenparameter aktiviert werden, sofern Ihre Hardware dies unterstützt.
 
+### Benchmark: CPU vs GPU (Apple M2 Ultra)
+
+Zur Validierung der CPU-First-Strategie haben wir die Embedding-Latenz auf einem Apple M2 Ultra (macOS, arm64, ONNX Runtime 1.17.0) gemessen — den CPU-Execution-Provider im Vergleich zum CoreML-GPU-Provider.
+
+**Methodik:** `POST /api/embed`, 3 Warmup- + 10 gemessene sequenzielle Anfragen pro Modell, eindeutiger Text pro Anfrage (damit der LRU-Cache das Ergebnis nicht verfälscht). Werte sind End-to-End-Latenz inkl. HTTP, gemessen am 19.12.2026.
+
+| Modell | CPU (4 Threads) | CPU (12 Threads) | GPU (CoreML) |
+|--------|----------------:|-----------------:|-------------:|
+| multilingual-e5-small | 79,9 ms | 37,2 ms | 252,4 ms |
+| nomic-embed-text | 342,2 ms | 136,9 ms | 546,9 ms |
+| all-minilm | 42,3 ms | 18,4 ms | 120,8 ms |
+| Xenova/bge-small-en-v1.5 | 84,0 ms | 35,8 ms | 232,4 ms |
+| **Durchschnitt** | **137,1 ms** | **57,1 ms** | **288,1 ms** |
+
+**Ergebnis:** Für kleine Embedding-Modelle gewinnt die CPU deutlich — mit den Standard-4-Threads rund 2× schneller als CoreML, mit 12 Threads rund 5× schneller. Bei dieser Modellgröße kosten die Graph-Partitionierung und der CPU↔GPU-Datentransfer bei CoreML mehr, als die GPU beim Rechnen spart. Die GPU-Beschleunigung ist deshalb standardmäßig deaktiviert; auf Apple Silicon empfehlen wir stattdessen `intra_op_num_threads: 12` (Default in der `config.yaml`). Auf Xeon-Systemen mit vielen Kernen die Thread-Grenze niedrig halten (siehe Technische Hinweise unten).
+
 ## Benutzeroberfläche (GUI)
 
 Unter **Windows** und **macOS** enthält LocalEmbed eine leichtgewichtige **System-Tray-Anwendung**.
@@ -80,7 +96,7 @@ Die Einstellungen werden über die `config.yaml` oder Umgebungsvariablen (diese 
 
 ```yaml
 onnx:
-  intra_op_num_threads: 4 # Threads limitieren, um System-Einfrieren zu verhindern
+  intra_op_num_threads: 12 # Threads limitieren, um System-Einfrieren zu verhindern (12 = auf Apple Silicon abgestimmt; auf Xeon niedrig halten)
   inter_op_num_threads: 4
 
 models:

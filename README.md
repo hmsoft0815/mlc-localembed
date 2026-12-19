@@ -25,6 +25,22 @@ By default, LocalEmbed uses **CPU power only**. For most embedding models (like 
 ### Optional GPU Acceleration
 While CPU is the default, GPU acceleration (CUDA, CoreML, DirectML) can be enabled via `config.yaml` or command-line flags if your hardware supports it.
 
+### Benchmark: CPU vs GPU (Apple M2 Ultra)
+
+To validate the CPU-first strategy, we benchmarked embedding latency on an Apple M2 Ultra (macOS, arm64, ONNX Runtime 1.17.0), comparing the CPU execution provider against the CoreML GPU provider.
+
+**Method:** `POST /api/embed`, 3 warmup + 10 measured sequential requests per model, unique input text per request (so the LRU cache cannot skew results). Values are end-to-end latency including HTTP, measured 2026-12-19.
+
+| Model | CPU (4 threads) | CPU (12 threads) | GPU (CoreML) |
+|-------|----------------:|-----------------:|-------------:|
+| multilingual-e5-small | 79.9 ms | 37.2 ms | 252.4 ms |
+| nomic-embed-text | 342.2 ms | 136.9 ms | 546.9 ms |
+| all-minilm | 42.3 ms | 18.4 ms | 120.8 ms |
+| Xenova/bge-small-en-v1.5 | 84.0 ms | 35.8 ms | 232.4 ms |
+| **Average** | **137.1 ms** | **57.1 ms** | **288.1 ms** |
+
+**Result:** For small embedding models the CPU wins clearly — about 2× faster than CoreML with the default 4 threads, and about 5× faster with 12 threads. At this model size, CoreML's graph partitioning and CPU↔GPU data transfer cost more than the GPU saves on compute. GPU acceleration is therefore off by default; on Apple Silicon we recommend `intra_op_num_threads: 12` (the default in `config.yaml`) instead. On high-core-count Xeon systems, keep the thread limit low (see Technical Notes below).
+
 ## User Interface (GUI)
 
 On **Windows** and **macOS**, LocalEmbed includes a lightweight **System Tray Application**. 
@@ -111,7 +127,7 @@ storage:
   allow_offline_download: true
 
 onnx:
-  intra_op_num_threads: 4 # Limit threads to prevent system freezes
+  intra_op_num_threads: 12 # Limit threads to prevent system freezes (12 = tuned for Apple Silicon; keep lower on Xeon)
   inter_op_num_threads: 4
 
 migration:
