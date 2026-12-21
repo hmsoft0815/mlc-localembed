@@ -20,7 +20,7 @@ migration:
   auto_migrate: true
 
 models:
-  default: "multilingual-e5-small"
+  default: "nomic-ai/nomic-embed-text-v1.5"
   available:
     - name: "multilingual-e5-small"
       aliases: ["tukia/text-embedding-multilingual-e5-small", "qllama/multilingual-e5-small"]
@@ -64,4 +64,22 @@ models:
       description: "Jina code-specialized embedding (EN, quantized)"
       query_prefix: "search_query: "
       document_prefix: "search_document: "
+      enabled: true
+    - name: "Qwen/Qwen3-Embedding-0.6B"
+      aliases: ["qwen3-embedding", "qwen3-embedding:0.6b", "qwen3-embedding-0.6b"]
+      source_repo: "Svenni551/Qwen3-Embedding-0.6B-ONNX-INT8"
+      model_file: "model.onnx"
+      pooling: "last_token"
+      dim: 1024
+      description: "Qwen3 0.6B multilingual embedding (INT8, 1024d, 100+ languages)"
+      query_prefix: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+      enabled: true
+    - name: "google/embeddinggemma-300m"
+      aliases: ["embeddinggemma", "embeddinggemma:300m", "embeddinggemma-300m"]
+      source_repo: "onnx-community/embeddinggemma-300m-ONNX"
+      model_file: "onnx/model_quantized.onnx"
+      dim: 768
+      description: "Google EmbeddingGemma 300M multilingual embedding (INT8, 768d, 100+ languages)"
+      query_prefix: "task: search result | query: "
+      document_prefix: "title: none | text: "
       enabled: true

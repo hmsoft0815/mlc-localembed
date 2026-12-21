@@ -137,7 +137,7 @@ migration:
   auto_migrate: true
 
 models:
-  default: "multilingual-e5-small"
+  default: "nomic-ai/nomic-embed-text-v1.5"
   available:
     - name: "multilingual-e5-small"
       enabled: true
@@ -147,6 +147,17 @@ models:
       enabled: true
     - name: "all-minilm"
       enabled: true
+    - name: "jinaai/jina-embeddings-v2-base-code"
+      enabled: true
+    - name: "Qwen/Qwen3-Embedding-0.6B"
+      aliases: ["qwen3-embedding", "qwen3-embedding:0.6b", "qwen3-embedding-0.6b"]
+      pooling: "last_token"
+      dim: 1024
+      enabled: true
+    - name: "google/embeddinggemma-300m"
+      aliases: ["embeddinggemma", "embeddinggemma:300m", "embeddinggemma-300m"]
+      dim: 768
+      enabled: true
     - name: "BAAI/bge-small-en-v1.5"
       enabled: false # Disabled by default due to Intel VNNI instruction requirements
 ```
@@ -155,6 +166,7 @@ models:
 
 ### Technical Notes
 
+- **ONNX Runtime 1.22.0**: Modern Opset 21 / IR v10 models (such as `google/embeddinggemma-300m`) require ONNX Runtime ≥ 1.18. Run `task download-onnx` when upgrading from older versions.
 - **Xeon Freeze Protection**: On some high-core systems (like Xeon processors), ONNX Runtime may attempt to use all available cores, causing system instability. We limit `intra_op_num_threads` by default to ensure stable operation.
 - **Intel VNNI Support**: Some optimized models require the Intel VNNI instruction set. If your CPU does not support this (e.g., older processors or non-Intel CPUs), certain models may fail or perform poorly. These models are disabled by default. When testing I even brought my xeon server down (which had no support for this)
 

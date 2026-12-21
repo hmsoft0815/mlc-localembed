@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.6.0] - 2026-12-21
+
+### Added
+- **Qwen3-Embedding-0.6B** (`Qwen/Qwen3-Embedding-0.6B`, INT8 ONNX, 1024d, 100+ languages) with `last_token` pooling and `position_ids` input support.
+- **EmbeddingGemma-300M** (`google/embeddinggemma-300m`, INT8 ONNX, 768d, 100+ languages) with direct pre-pooled `sentence_embedding` output support.
+- **Preloader external weights support**: automatically downloads companion `<model>.onnx_data` files when present.
+- Reference semantic similarity benchmarks for Qwen3-0.6B and EmbeddingGemma-300M in `internal/embedding/semantic_test.go`.
+
+### Changed
+- **ONNX Runtime 1.22.0** (`onnxruntime_go v1.23.0`) across `Taskfile.yml`, release workflow, and macOS packaging to support Opset 21 / IR v10 models.
+- **Dynamic sequence-length execution** (`ort.NewDynamicAdvancedSession`) and exact ONNX graph input/output inspection via `ort.GetInputOutputInfo`.
+
+### Fixed
+- **macOS installer (`scripts/install.sh`)**: added missing CGO linker flags (`libtokenizers.a`), `sudo` user/LaunchAgent handling (`launchctl bootout`/`bootstrap`), `libonnxruntime.dylib` updates with safe unlink before copy, and `/usr/local/etc/localembed/config.yaml` setup.
+
 ## [1.5.1] - 2026-06-12
 
 ### Added

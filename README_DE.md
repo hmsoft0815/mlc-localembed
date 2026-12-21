@@ -101,8 +101,26 @@ onnx:
   inter_op_num_threads: 4
 
 models:
+  default: "nomic-ai/nomic-embed-text-v1.5"
   available:
     - name: "multilingual-e5-small"
+      enabled: true
+    - name: "nomic-ai/nomic-embed-text-v1.5"
+      enabled: true
+    - name: "Xenova/bge-small-en-v1.5"
+      enabled: true
+    - name: "all-minilm"
+      enabled: true
+    - name: "jinaai/jina-embeddings-v2-base-code"
+      enabled: true
+    - name: "Qwen/Qwen3-Embedding-0.6B"
+      aliases: ["qwen3-embedding", "qwen3-embedding:0.6b", "qwen3-embedding-0.6b"]
+      pooling: "last_token"
+      dim: 1024
+      enabled: true
+    - name: "google/embeddinggemma-300m"
+      aliases: ["embeddinggemma", "embeddinggemma:300m", "embeddinggemma-300m"]
+      dim: 768
       enabled: true
     - name: "BAAI/bge-small-en-v1.5"
       enabled: false # Standardmäßig deaktiviert wegen fehlender Intel VNNI Unterstützung
@@ -112,6 +130,7 @@ models:
 
 ### Technische Hinweise
 
+- **ONNX Runtime 1.22.0**: Moderne Opset-21 / IR-v10-Modelle (wie `google/embeddinggemma-300m`) benötigen ONNX Runtime ≥ 1.18. Bei einem Upgrade von älteren Versionen einmal `task download-onnx` ausführen.
 - **Xeon Freeze-Schutz**: Auf einigen Systemen mit vielen Kernen (z. B. Xeon-Prozessoren) versucht die ONNX-Runtime unter Umständen, alle verfügbaren Kerne zu nutzen, was zu Systeminstabilität führen kann. Wir limitieren `intra_op_num_threads` standardmäßig, um einen stabilen Betrieb zu gewährleisten.
 - **Intel VNNI Unterstützung**: Einige optimierte Modelle benötigen den Intel VNNI Befehlssatz. Wenn Ihre CPU dies nicht unterstützt (z. B. ältere Prozessoren oder Nicht-Intel CPUs), können bestimmte Modelle fehlschlagen oder langsam sein. Diese Modelle sind standardmäßig deaktiviert. Wenn ich es getestet habe, habe ich sogar meinen Xeon-Server zum Absturz gebracht (der keine Unterstützung dafür hatte).
 

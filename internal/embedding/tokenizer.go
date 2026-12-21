@@ -63,6 +63,59 @@ func (t *TokenizerWrapper) Encode(text string, maxLen int) (ids, mask, typeIds [
 	return ids, mask, typeIds, nil
 }
 
+// EncodeDynamic encodes a single string into unpadded token IDs, attention mask,
+// and type IDs with exact sequence length (clamped to maxLen).
+// If preserveLastToken is true and the sequence is truncated, the final special
+// token (e.g. <|endoftext|> or [SEP]) is kept at position maxLen-1.
+func (t *TokenizerWrapper) EncodeDynamic(text string, maxLen int, preserveLastToken bool) (ids, mask, typeIds []int64, err error) {
+	encoding, err := t.tk.EncodeWithOptionsErr(
+		text,
+		true,
+		tokenizers.WithReturnAttentionMask(),
+		tokenizers.WithReturnTypeIDs(),
+	)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("tokenization failed: %w", err)
+	}
+
+	allIds := encoding.IDs
+	allMask := encoding.AttentionMask
+	allTypeIds := encoding.TypeIDs
+
+	if len(allIds) == 0 {
+		return nil, nil, nil, fmt.Errorf("tokenizer produced zero tokens")
+	}
+
+	truncated := len(allIds) > maxLen
+	length := len(allIds)
+	if truncated {
+		length = maxLen
+	}
+
+	ids = make([]int64, length)
+	mask = make([]int64, length)
+	typeIds = make([]int64, length)
+
+	for i := 0; i < length; i++ {
+		ids[i] = int64(allIds[i])
+		if i < len(allMask) {
+			mask[i] = int64(allMask[i])
+		} else {
+			mask[i] = 1
+		}
+		if i < len(allTypeIds) {
+			typeIds[i] = int64(allTypeIds[i])
+		}
+	}
+
+	if truncated && preserveLastToken && length > 0 {
+		ids[length-1] = int64(allIds[len(allIds)-1])
+		mask[length-1] = 1
+	}
+
+	return ids, mask, typeIds, nil
+}
+
 // Close releases the underlying tokenizer resources.
 func (t *TokenizerWrapper) Close() {
 	if t.tk != nil {

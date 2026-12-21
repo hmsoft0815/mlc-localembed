@@ -4,7 +4,6 @@
 package embedding
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -76,27 +75,23 @@ type Embedder interface {
 	Embed(documents []string) ([][]float32, error)
 	// Close releases resources associated with the embedder.
 	Close() error
-	// SetPooling configures the pooling strategy ("mean" or "cls").
+	// SetPooling configures the pooling strategy ("mean", "cls", or "last_token").
 	SetPooling(pooling string)
 }
 
 // CustomEmbedder implements manual ONNX execution for transformer models.
-// It handles tokenization, tensor preparation, and pooling of the results.
+// It handles tokenization, dynamic-length tensor preparation, and pooling of the results.
 type CustomEmbedder struct {
-	tokenizer *TokenizerWrapper
-	session   *ort.AdvancedSession
-	dim       int
-	maxLen    int
-	pooling   string // "mean" or "cls"
+	tokenizer      *TokenizerWrapper
+	session        *ort.DynamicAdvancedSession
+	inputNames     []string
+	outputName     string
+	isPooledOutput bool
+	dim            int
+	maxLen         int
+	pooling        string // "mean", "cls", or "last_token"
 
-	// Buffers for input/output to avoid allocations during inference.
-	inputIds      []int64
-	attentionMask []int64
-	tokenTypeIds  []int64
-	outputData    []float32
-
-	tensors []ort.ArbitraryTensor
-	mu      sync.Mutex
+	mu sync.Mutex
 }
 
 func (e *CustomEmbedder) SetPooling(pooling string) {
@@ -108,54 +103,120 @@ func (e *CustomEmbedder) Embed(docs []string) ([][]float32, error) {
 		return nil, fmt.Errorf("no documents provided")
 	}
 
-	// Protect shared buffers and session
+	// Protect session execution
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	preserveLast := e.pooling == "last_token" || e.pooling == "last"
 	results := make([][]float32, len(docs))
 	for idx, doc := range docs {
 		if doc == "" {
 			return nil, fmt.Errorf("empty document at index %d", idx)
 		}
 
-		ids, mask, typeIds, err := e.tokenizer.Encode(doc, e.maxLen)
+		ids, mask, typeIds, err := e.tokenizer.EncodeDynamic(doc, e.maxLen, preserveLast)
 		if err != nil {
 			return nil, fmt.Errorf("failed to encode document at index %d: %w", idx, err)
 		}
 
-		// Copy into pre-allocated buffers
-		copy(e.inputIds, ids)
-		copy(e.attentionMask, mask)
-		copy(e.tokenTypeIds, typeIds)
+		seqLen := len(ids)
+		inputShape := ort.NewShape(1, int64(seqLen))
+		inTensors := make([]ort.ArbitraryTensor, 0, len(e.inputNames))
+		destroyTensors := func(ts []ort.ArbitraryTensor) {
+			for _, t := range ts {
+				if t != nil {
+					t.Destroy()
+				}
+			}
+		}
 
-		if err := e.session.Run(); err != nil {
-			return nil, fmt.Errorf("ONNX execution failed for document %d: %w", idx, err)
+		var tensorErr error
+		for _, name := range e.inputNames {
+			var t ort.ArbitraryTensor
+			switch name {
+			case "input_ids":
+				t, tensorErr = ort.NewTensor(inputShape, ids)
+			case "attention_mask":
+				t, tensorErr = ort.NewTensor(inputShape, mask)
+			case "token_type_ids":
+				t, tensorErr = ort.NewTensor(inputShape, typeIds)
+			case "position_ids":
+				posIds := make([]int64, seqLen)
+				for i := range posIds {
+					posIds[i] = int64(i)
+				}
+				t, tensorErr = ort.NewTensor(inputShape, posIds)
+			default:
+				tensorErr = fmt.Errorf("unsupported ONNX input %q", name)
+			}
+			if tensorErr != nil {
+				destroyTensors(inTensors)
+				return nil, fmt.Errorf("failed to create %s tensor for document %d: %w", name, idx, tensorErr)
+			}
+			inTensors = append(inTensors, t)
+		}
+
+		var outputShape ort.Shape
+		var outputData []float32
+		if e.isPooledOutput {
+			outputShape = ort.NewShape(1, int64(e.dim))
+			outputData = make([]float32, e.dim)
+		} else {
+			outputShape = ort.NewShape(1, int64(seqLen), int64(e.dim))
+			outputData = make([]float32, seqLen*e.dim)
+		}
+		tOut, err := ort.NewTensor(outputShape, outputData)
+		if err != nil {
+			destroyTensors(inTensors)
+			return nil, fmt.Errorf("failed to create output tensor for document %d: %w", idx, err)
+		}
+
+		runErr := e.session.Run(inTensors, []ort.ArbitraryTensor{tOut})
+		destroyTensors(inTensors)
+		tOut.Destroy()
+		if runErr != nil {
+			return nil, fmt.Errorf("ONNX execution failed for document %d: %w", idx, runErr)
 		}
 
 		embedding := make([]float32, e.dim)
 
-		if e.pooling == "cls" {
-			// [CLS] Pooling: Take the first token vector
-			copy(embedding, e.outputData[0:e.dim])
+		if e.isPooledOutput {
+			// Model outputs pre-pooled sentence_embedding directly (e.g. EmbeddingGemma)
+			copy(embedding, outputData[0:e.dim])
 		} else {
-			// Masked Mean Pooling
-			var activeTokens float32 = 0
-			// Strictly iterate over ALL tokens up to maxLen and filter by mask
-			// This ensures we divide by the correct denominator and only sum seen tokens.
-			for i := 0; i < e.maxLen; i++ {
-				if e.attentionMask[i] == 1 {
-					activeTokens++
-					offset := i * e.dim
-					for j := 0; j < e.dim; j++ {
-						embedding[j] += e.outputData[offset+j]
+			switch e.pooling {
+			case "cls":
+				// [CLS] Pooling: Take the first token vector
+				copy(embedding, outputData[0:e.dim])
+			case "last_token", "last":
+				// Last-Token Pooling: Take the last active token vector (e.g. Qwen3 causal embeddings)
+				lastIdx := seqLen - 1
+				for i := seqLen - 1; i >= 0; i-- {
+					if mask[i] == 1 {
+						lastIdx = i
+						break
 					}
 				}
-			}
+				offset := lastIdx * e.dim
+				copy(embedding, outputData[offset:offset+e.dim])
+			default:
+				// Masked Mean Pooling
+				var activeTokens float32 = 0
+				for i := 0; i < seqLen; i++ {
+					if mask[i] == 1 {
+						activeTokens++
+						offset := i * e.dim
+						for j := 0; j < e.dim; j++ {
+							embedding[j] += outputData[offset+j]
+						}
+					}
+				}
 
-			if activeTokens > 0 {
-				// 1. Average (Mean)
-				for j := 0; j < e.dim; j++ {
-					embedding[j] /= activeTokens
+				if activeTokens > 0 {
+					// 1. Average (Mean)
+					for j := 0; j < e.dim; j++ {
+						embedding[j] /= activeTokens
+					}
 				}
 			}
 		}
@@ -186,9 +247,6 @@ func (e *CustomEmbedder) Close() error {
 	}
 	if e.session == nil {
 		return nil
-	}
-	for _, t := range e.tensors {
-		t.Destroy()
 	}
 	return e.session.Destroy()
 }
@@ -438,78 +496,66 @@ func NewCustomEmbedderWithFile(modelPath, onnxPath string, dim int, intraThreads
 		}
 	}
 
-	// 3. Prepare pre-allocated buffers
-	inputShape := ort.NewShape(1, int64(maxLen))
-	inputIds := make([]int64, maxLen)
-	attentionMask := make([]int64, maxLen)
-	tokenTypeIds := make([]int64, maxLen)
-
-	t1, err := ort.NewTensor(inputShape, inputIds)
+	// 3. Dynamically inspect required ONNX graph inputs and outputs
+	inputNames, outputName, isPooledOutput, err := detectGraphSignature(onnxPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create input_ids tensor: %w", err)
-	}
-	t2, err := ort.NewTensor(inputShape, attentionMask)
-	if err != nil {
-		t1.Destroy()
-		return nil, fmt.Errorf("failed to create attention_mask tensor: %w", err)
-	}
-	t3, err := ort.NewTensor(inputShape, tokenTypeIds)
-	if err != nil {
-		t1.Destroy()
-		t2.Destroy()
-		return nil, fmt.Errorf("failed to create token_type_ids tensor: %w", err)
+		tk.Close()
+		return nil, fmt.Errorf("failed to inspect ONNX graph for %s: %w", onnxPath, err)
 	}
 
-	outputShape := ort.NewShape(1, int64(maxLen), int64(dim))
-	outputData := make([]float32, 1*maxLen*dim)
-	tOut, err := ort.NewTensor(outputShape, outputData)
+	// 4. Create Dynamic Session (runs with exact token length instead of padding to maxLen)
+	session, err := ort.NewDynamicAdvancedSession(onnxPath, inputNames, []string{outputName}, options)
 	if err != nil {
-		t1.Destroy()
-		t2.Destroy()
-		t3.Destroy()
-		return nil, fmt.Errorf("failed to create output tensor: %w", err)
-	}
-
-	// 4. Create Session (dynamically detect required inputs)
-	// Some models only have input_ids and attention_mask, others have token_type_ids.
-	// We inspect the ONNX graph to pick the right signature: a bound AdvancedSession
-	// fails or panics at Run() time if it has extra missing inputs.
-	inputNames, inputTensors := detectInputSignature(onnxPath, t1, t2, t3)
-	session, err := ort.NewAdvancedSession(onnxPath, inputNames,
-		[]string{"last_hidden_state"}, inputTensors,
-		[]ort.ArbitraryTensor{tOut}, options)
-	if err != nil {
-		t1.Destroy()
-		t2.Destroy()
-		t3.Destroy()
-		tOut.Destroy()
+		tk.Close()
 		return nil, fmt.Errorf("failed to create session for %s: %w", onnxPath, err)
 	}
 
 	return &CustomEmbedder{
-		tokenizer:     tk,
-		session:       session,
-		dim:           dim,
-		maxLen:        maxLen,
-		pooling:       "mean", // Default
-		inputIds:      inputIds,
-		attentionMask: attentionMask,
-		tokenTypeIds:  tokenTypeIds,
-		outputData:    outputData,
-		tensors:       []ort.ArbitraryTensor{t1, t2, t3, tOut},
+		tokenizer:      tk,
+		session:        session,
+		inputNames:     inputNames,
+		outputName:     outputName,
+		isPooledOutput: isPooledOutput,
+		dim:            dim,
+		maxLen:         maxLen,
+		pooling:        "mean", // Default
 	}, nil
 }
 
-// detectInputSignature inspects the ONNX graph to decide whether the model
-// has a token_type_ids input. BERT-style models declare it as a graph input
-// (the name appears in the serialized ValueInfo), while Jina / RoBERTa style
-// models only take input_ids + attention_mask.
-func detectInputSignature(onnxPath string, t1, t2, t3 ort.ArbitraryTensor) ([]string, []ort.ArbitraryTensor) {
-	data, err := os.ReadFile(onnxPath)
-	if err != nil || !bytes.Contains(data, []byte("token_type_ids")) {
-		return []string{"input_ids", "attention_mask"}, []ort.ArbitraryTensor{t1, t2}
+// detectGraphSignature queries ONNX Runtime for the model's declared graph inputs
+// and outputs. Supported inputs are input_ids, attention_mask, token_type_ids
+// (BERT-style), and position_ids (decoder/Qwen3-style). If the graph exposes a
+// pre-pooled "sentence_embedding" output (e.g. EmbeddingGemma), it is preferred
+// over "last_hidden_state".
+func detectGraphSignature(onnxPath string) (inputNames []string, outputName string, isPooledOutput bool, err error) {
+	inputInfos, outputInfos, err := ort.GetInputOutputInfo(onnxPath)
+	if err != nil {
+		return nil, "", false, err
 	}
-	return []string{"input_ids", "attention_mask", "token_type_ids"}, []ort.ArbitraryTensor{t1, t2, t3}
+
+	inputNames = make([]string, 0, len(inputInfos))
+	for _, info := range inputInfos {
+		switch info.Name {
+		case "input_ids", "attention_mask", "token_type_ids", "position_ids":
+			inputNames = append(inputNames, info.Name)
+		default:
+			return nil, "", false, fmt.Errorf("unsupported ONNX input %q", info.Name)
+		}
+	}
+	if len(inputNames) == 0 {
+		return nil, "", false, fmt.Errorf("no inputs found in ONNX graph")
+	}
+
+	outputName = "last_hidden_state"
+	for _, out := range outputInfos {
+		if out.Name == "sentence_embedding" {
+			outputName = "sentence_embedding"
+			isPooledOutput = true
+			break
+		}
+	}
+
+	return inputNames, outputName, isPooledOutput, nil
 }
 
 func NewCustomEmbedder(modelPath string, dim int, intraThreads, interThreads int, useGPU bool, gpuEP string) (*CustomEmbedder, error) {

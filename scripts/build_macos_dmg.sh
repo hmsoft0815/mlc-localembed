@@ -38,7 +38,7 @@ echo "📄 Copying assets..."
 cp packaging/macos/pro-bundle/Info.plist "$CONTENTS/Info.plist"
 cp config.yaml "$RESOURCES_DIR/config.yaml"
 # Copy ONNX library if present (check multiple names/locations)
-for lib in "libonnxruntime.dylib" "libonnxruntime.1.17.0.dylib"; do
+for lib in "libonnxruntime.dylib" "libonnxruntime.1.22.0.dylib"; do
     if [ -f "$lib" ]; then
         echo "Found ONNX library: $lib"
         cp "$lib" "$MACOS_DIR/libonnxruntime.dylib"

@@ -100,7 +100,7 @@ type ConfigModel struct {
 	Aliases        []string `yaml:"aliases"`         // Optional: Alternative names
 	SourceRepo     string   `yaml:"source_repo"`     // Optional: HuggingFace repo
 	ModelFile      string   `yaml:"model_file"`      // Optional: Specific ONNX file
-	Pooling        string   `yaml:"pooling"`         // Optional: "mean" or "cls"
+	Pooling        string   `yaml:"pooling"`         // Optional: "mean", "cls", or "last_token"
 	QueryPrefix    string   `yaml:"query_prefix"`    // Optional: e.g. "query: " or "search_query: "
 	DocumentPrefix string   `yaml:"document_prefix"` // Optional: e.g. "passage: "
 	Dim            int      `yaml:"dim"`

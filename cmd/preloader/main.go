@@ -214,6 +214,19 @@ func main() {
 					os.Remove(destPath) // Altes Modell löschen
 					os.Rename(tmpPath, destPath)
 					fmt.Printf("OK: Modell geladen (%s)\n", variant)
+
+					// Optional: externe Gewichtedatei (<variant>_data) laden, falls vorhanden (z.B. EmbeddingGemma)
+					dataURL := url + "_data"
+					dataDest := destPath + "_data"
+					dataTmp := dataDest + ".tmp"
+					if err := downloadFile(dataURL, dataTmp, token); err == nil {
+						os.Remove(dataDest)
+						os.Rename(dataTmp, dataDest)
+						fmt.Printf("OK: Externe Gewichte geladen (%s_data)\n", variant)
+					} else {
+						os.Remove(dataTmp)
+					}
+
 					success = true
 					break
 				}

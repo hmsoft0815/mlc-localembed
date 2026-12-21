@@ -15,7 +15,7 @@
 %global _sharedstatedir /var/lib
 
 Name:           localembed
-Version:        1.5.1
+Version:        1.6.0
 Release:        1%{?dist}
 Summary:        Fast Local Text Embedding Service
 
@@ -133,6 +133,11 @@ fi
 %dir %attr(0750, localembed, localembed) %{_localstatedir}/log/localembed
 
 %changelog
+* Mon Dec 21 2026 Michael Lechner <xsltwonder@gmail.com> - 1.6.0-1
+- Add Qwen3-Embedding-0.6B and EmbeddingGemma-300M (INT8 ONNX)
+- Upgrade ONNX Runtime to 1.22.0 and switch to dynamic sequence-length sessions
+- Support external .onnx_data weights in preloader and fix macOS install.sh
+
 * Fri Jun 12 2026 Michael Lechner <xsltwonder@gmail.com> - 1.5.1-1
 - Patch release covering the RPM packaging fixes (build/install/boot verified)
 

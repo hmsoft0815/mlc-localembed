@@ -8,7 +8,7 @@ require (
 	github.com/daulet/tokenizers v1.26.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/stretchr/testify v1.11.1
-	github.com/yalue/onnxruntime_go v1.7.0
+	github.com/yalue/onnxruntime_go v1.23.0
 	golang.org/x/term v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
 )
