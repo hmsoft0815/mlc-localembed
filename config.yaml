@@ -3,6 +3,7 @@ server:
   log_level: "info"
   max_concurrency: 4
   lru_cache_size: 10
+  model_idle_timeout: "10m" # Auto-unload idle models after duration (0 to disable)
 
 storage:
   cache_dir: "./mlcembed"

@@ -80,7 +80,7 @@ This should not be a problem on modern hardware (e.g. M1 etc) - but be warned, o
 - **Fast & Lightweight**: Built with Go and ONNX Runtime for minimal overhead.
 - **Ollama & OpenAI Compatible**: Supports `/api/embed` (Ollama) and `/api/embeddings` (OpenAI/Legacy Ollama) endpoints.
 - **Configurable**: Easily manage models and runtime settings via YAML.
-- **Resource Management**: Built-in protection for multi-core systems (Xeon freeze protection).
+- **Resource Management**: Built-in protection for multi-core systems (Xeon freeze protection) and **automatic idle model unloading** (`model_idle_timeout`, e.g. `10m`) to free RAM when models are unused and reload them transparently on demand.
 - **Network Isolation**: 100% air-gapped runtime once models are preloaded.
 - **Monitoring**: Built-in statistics and health endpoints for production usage.
 
@@ -109,6 +109,7 @@ Settings are managed via `config.yaml` or environment variables (which take prec
 | `MLC_LOG_LEVEL` | Log level (`info`, `debug`) | `info` |
 | `MLC_MAX_CONCURRENCY` | Global concurrent request limit | `4` |
 | `MLC_LRU_CACHE` | Embedding cache size (items) | `10` |
+| `MLC_MODEL_IDLE_TIMEOUT` | Auto-unload idle models after duration (e.g. `10m`, `0` to disable) | From config |
 | `MLC_CACHE_DIR` | Path to model cache | `./mlcembed` |
 | `MLC_INTRA_THREADS` | ONNX intra-op threads | From config |
 | `MLC_INTER_THREADS` | ONNX inter-op threads | From config |
@@ -122,6 +123,7 @@ server:
   log_level: "info"
   max_concurrency: 4
   lru_cache_size: 10 # Cache generated embeddings (0 to disable)
+  model_idle_timeout: "10m" # Auto-unload idle models after duration (0 to disable)
 
 storage:
   cache_dir: "./mlcembed"

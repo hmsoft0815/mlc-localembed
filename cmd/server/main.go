@@ -55,6 +55,7 @@ func printHelp() {
 	fmt.Println("  -cache-dir <path>     Directory to store models (default: ./mlcembed)")
 	fmt.Println("  -concurrency <int>    Max concurrent requests (default: 4)")
 	fmt.Println("  -lru-cache-size <int> Max items in embedding cache (default: 10, 0 to disable)")
+	fmt.Println("  -idle-timeout <dur>   Auto-unload idle models after duration (e.g. 10m, 0 to disable)")
 	fmt.Println("  -log-level <string>   Log level: info, debug (default: info)")
 	fmt.Println("  -gpu                  Enable GPU acceleration (auto-detect provider)")
 	fmt.Println("  -gpu-ep <string>      Force specific GPU execution provider (cuda, coreml, directml, tensorrt)")
@@ -75,15 +76,17 @@ func printHelp() {
 	fmt.Println("  MLC_GPU_EP            Specific GPU execution provider")
 	fmt.Println("  MLC_DEFAULT_MODEL     Default model name to use")
 	fmt.Println("  MLC_LRU_CACHE         Matches -lru-cache-size")
+	fmt.Println("  MLC_MODEL_IDLE_TIMEOUT Matches -idle-timeout (e.g. 10m, 0 to disable)")
 	fmt.Println("")
 }
 
 type Config struct {
 	Server struct {
-		Port           int    `yaml:"port"`
-		LogLevel       string `yaml:"log_level"`
-		MaxConcurrency int    `yaml:"max_concurrency"`
-		LRUCacheSize   *int   `yaml:"lru_cache_size"`
+		Port             int    `yaml:"port"`
+		LogLevel         string `yaml:"log_level"`
+		MaxConcurrency   int    `yaml:"max_concurrency"`
+		LRUCacheSize     *int   `yaml:"lru_cache_size"`
+		ModelIdleTimeout string `yaml:"model_idle_timeout"`
 	} `yaml:"server"`
 	Storage struct {
 		CacheDir string `yaml:"cache_dir"`
@@ -107,6 +110,7 @@ func main() {
 	cacheDirFlag := flag.String("cache-dir", "", "Directory to store models")
 	concurrencyFlag := flag.Int("concurrency", 0, "Max concurrent requests")
 	lruCacheSizeFlag := flag.Int("lru-cache-size", -1, "LRU cache size")
+	idleTimeoutFlag := flag.String("idle-timeout", "", "Auto-unload idle models after duration (e.g. 10m, 0 to disable)")
 	logLevelFlag := flag.String("log-level", "", "Log level (info, debug)")
 	gpuFlag := flag.Bool("gpu", false, "Enable GPU acceleration")
 	gpuEPFlag := flag.String("gpu-ep", "", "Execution provider (cuda, coreml, directml, tensorrt)")
@@ -187,6 +191,9 @@ func main() {
 			config.Server.LRUCacheSize = &size
 		}
 	}
+	if val := os.Getenv("MLC_MODEL_IDLE_TIMEOUT"); val != "" {
+		config.Server.ModelIdleTimeout = val
+	}
 
 	// 3. Override with Flags (if provided)
 	if *portFlag != 0 {
@@ -200,6 +207,9 @@ func main() {
 	}
 	if *lruCacheSizeFlag != -1 {
 		config.Server.LRUCacheSize = lruCacheSizeFlag
+	}
+	if *idleTimeoutFlag != "" {
+		config.Server.ModelIdleTimeout = *idleTimeoutFlag
 	}
 	if *logLevelFlag != "" {
 		config.Server.LogLevel = *logLevelFlag
@@ -247,6 +257,14 @@ func main() {
 	manager.SetOnnxOptions(config.Onnx.IntraOpNumThreads, config.Onnx.InterOpNumThreads)
 	manager.SetGPU(config.Onnx.UseGPU, config.Onnx.ExecutionProvider)
 	manager.SetLRUCache(*config.Server.LRUCacheSize)
+	if config.Server.ModelIdleTimeout != "" && config.Server.ModelIdleTimeout != "0" {
+		if d, err := time.ParseDuration(config.Server.ModelIdleTimeout); err == nil && d > 0 {
+			manager.SetIdleTimeout(d)
+			log.Printf("Auto-unload enabled for idle models after %s", d)
+		} else if err != nil {
+			log.Printf("warning: invalid model_idle_timeout %q: %v (auto-unload disabled)", config.Server.ModelIdleTimeout, err)
+		}
+	}
 
 	// Filter available models based on config and apply custom settings
 	var availableModels []api.ConfigModel

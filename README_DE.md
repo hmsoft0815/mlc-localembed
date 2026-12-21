@@ -72,7 +72,7 @@ Dies sollte auf moderner Hardware (z.B. M1 etc.) kein Problem sein – aber seie
 - **Schnell & Leichtgewichtig**: Entwickelt in Go mit ONNX Runtime für minimalen Overhead.
 - **Ollama & OpenAI kompatibel**: Unterstützt `/api/embed` (Ollama) und `/api/embeddings` (OpenAI/Legacy Ollama) Endpunkte.
 - **Konfigurierbar**: Modelle und Runtime-Einstellungen lassen sich einfach über YAML verwalten.
-- **Ressourcen-Management**: Integrierter Schutz für Multi-Core-Systeme (Xeon Freeze-Schutz).
+- **Ressourcen-Management**: Integrierter Schutz für Multi-Core-Systeme (Xeon Freeze-Schutz) sowie **automatisches Entladen ungenutzter Modelle** (`model_idle_timeout`, z. B. `10m`) zur RAM-Freigabe — bei Bedarf werden Modelle transparent wieder nachgeladen.
 - **Netzwerk-Isolation**: 100% Air-Gapped Laufzeit, sobald die Modelle vorgeladen sind.
 - **Monitoring**: Integrierte Statistik- und Health-Endpunkte für den Produktionseinsatz.
 - **Stabilität**: Schutz vor Speicherüberlastung durch konfigurierbare Nebenläufigkeitsbegrenzung (Concurrency Limit).
@@ -88,6 +88,7 @@ Die Einstellungen werden über die `config.yaml` oder Umgebungsvariablen (diese 
 | `MLC_PORT` | Server-Port | `9142` |
 | `MLC_LOG_LEVEL` | Log-Level (`info`, `debug`) | `info` |
 | `MLC_MAX_CONCURRENCY` | Globales Limit für gleichzeitige Anfragen | `4` |
+| `MLC_MODEL_IDLE_TIMEOUT` | Automatisches Entladen ungenutzter Modelle (z. B. `10m`, `0` zum Deaktivieren) | Aus Config |
 | `MLC_CACHE_DIR` | Pfad zum Modell-Cache | `./mlcembed` |
 | `MLC_INTRA_THREADS` | ONNX intra-op Threads | Aus Config |
 | `MLC_INTER_THREADS` | ONNX inter-op Threads | Aus Config |
@@ -96,6 +97,10 @@ Die Einstellungen werden über die `config.yaml` oder Umgebungsvariablen (diese 
 ### config.yaml
 
 ```yaml
+server:
+  port: 9142
+  model_idle_timeout: "10m" # Ungenutzte Modelle automatisch entladen (0 zum Deaktivieren)
+
 onnx:
   intra_op_num_threads: 12 # Threads limitieren, um System-Einfrieren zu verhindern (12 = auf Apple Silicon abgestimmt; auf Xeon niedrig halten)
   inter_op_num_threads: 4

@@ -5,12 +5,14 @@ package embedding
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	ort "github.com/yalue/onnxruntime_go"
 )
@@ -251,10 +253,19 @@ func (e *CustomEmbedder) Close() error {
 	return e.session.Destroy()
 }
 
+// loadedModel tracks a loaded embedder instance along with its last-used
+// timestamp and active in-flight request count so idle unloading never closes
+// a session while inference is running.
+type loadedModel struct {
+	embedder Embedder
+	lastUsed time.Time
+	inFlight int
+}
+
 // Manager handles multiple models
 type Manager struct {
 	cacheDir         string
-	models           map[string]Embedder
+	models           map[string]*loadedModel
 	mu               sync.RWMutex
 	onnxIntraThreads int
 	onnxInterThreads int
@@ -265,6 +276,10 @@ type Manager struct {
 	poolingConfigs   map[string]string // model name -> pooling strategy
 	aliases          map[string]string // alias -> primary name
 	lruCache         *LRUCache
+
+	idleTimeout time.Duration
+	reaperStop  chan struct{}
+	reaperDone  chan struct{}
 }
 
 func NewManager(cacheDir string) *Manager {
@@ -281,11 +296,101 @@ func NewManager(cacheDir string) *Manager {
 
 	return &Manager{
 		cacheDir:       cacheDir,
-		models:         make(map[string]Embedder),
+		models:         make(map[string]*loadedModel),
 		configFiles:    make(map[string]string),
 		configDims:     make(map[string]int),
 		poolingConfigs: make(map[string]string),
 		aliases:        make(map[string]string),
+	}
+}
+
+// SetIdleTimeout configures automatic unloading of idle models after the given
+// duration. A zero or negative duration disables automatic unloading.
+func (m *Manager) SetIdleTimeout(timeout time.Duration) {
+	interval := timeout / 2
+	if interval > 30*time.Second {
+		interval = 30 * time.Second
+	}
+	if interval < time.Second && timeout > 0 {
+		interval = timeout
+	}
+	m.startIdleReaper(timeout, interval)
+}
+
+func (m *Manager) startIdleReaper(timeout, checkInterval time.Duration) {
+	m.stopIdleReaper()
+
+	m.mu.Lock()
+	m.idleTimeout = timeout
+	if timeout <= 0 {
+		m.mu.Unlock()
+		return
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	m.reaperStop = stopCh
+	m.reaperDone = doneCh
+	m.mu.Unlock()
+
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(checkInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				m.unloadIdleModels(timeout)
+			}
+		}
+	}()
+}
+
+func (m *Manager) stopIdleReaper() {
+	m.mu.Lock()
+	stopCh := m.reaperStop
+	doneCh := m.reaperDone
+	m.reaperStop = nil
+	m.reaperDone = nil
+	m.mu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+		<-doneCh
+	}
+}
+
+func (m *Manager) unloadIdleModels(timeout time.Duration) {
+	now := time.Now()
+	type evictItem struct {
+		name     string
+		embedder Embedder
+		idleFor  time.Duration
+	}
+	var toClose []evictItem
+
+	m.mu.Lock()
+	for name, entry := range m.models {
+		idleFor := now.Sub(entry.lastUsed)
+		if entry.inFlight == 0 && idleFor >= timeout {
+			toClose = append(toClose, evictItem{
+				name:     name,
+				embedder: entry.embedder,
+				idleFor:  idleFor,
+			})
+			delete(m.models, name)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, item := range toClose {
+		if err := item.embedder.Close(); err != nil {
+			slog.Warn("Failed to close idle model", "model", item.name, "error", err)
+		} else {
+			slog.Info("Unloaded idle model", "model", item.name, "idle_for", item.idleFor.Round(time.Second).String())
+		}
 	}
 }
 
@@ -342,10 +447,29 @@ func (m *Manager) resolveName(name string) string {
 }
 
 func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
+	entry, err := m.acquireModel(requestedName, false)
+	if err != nil {
+		return nil, err
+	}
+	return entry.embedder, nil
+}
+
+// acquireModel returns the loadedModel for requestedName, loading it if needed.
+// When trackInFlight is true, entry.inFlight is incremented and the caller MUST
+// call releaseModel(entry) when finished.
+func (m *Manager) acquireModel(requestedName string, trackInFlight bool) (*loadedModel, error) {
 	name := m.resolveName(requestedName)
 
-	m.mu.RLock()
-	emb, ok := m.models[name]
+	m.mu.Lock()
+	if entry, ok := m.models[name]; ok {
+		entry.lastUsed = time.Now()
+		if trackInFlight {
+			entry.inFlight++
+		}
+		m.mu.Unlock()
+		return entry, nil
+	}
+
 	intra := m.onnxIntraThreads
 	inter := m.onnxInterThreads
 	useGPU := m.useGPU
@@ -353,16 +477,6 @@ func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
 	customFile := m.configFiles[name]
 	dim := m.configDims[name]
 	pooling := m.poolingConfigs[name]
-	m.mu.RUnlock()
-	if ok {
-		return emb, nil
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if emb, ok = m.models[name]; ok {
-		return emb, nil
-	}
 
 	// Map name to folder
 	var path string
@@ -389,6 +503,7 @@ func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
 	}
 
 	if path == "" {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("model folder not found for %s in %s (tried %v)", name, m.cacheDir, possibleFolders)
 	}
 
@@ -411,6 +526,7 @@ func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
 
 	newEmb, err := NewCustomEmbedderWithFile(path, fullOnnxPath, dim, intra, inter, useGPU, gpuEP)
 	if err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 
@@ -418,8 +534,23 @@ func (m *Manager) GetEmbedder(requestedName string) (Embedder, error) {
 		newEmb.SetPooling(pooling)
 	}
 
-	m.models[name] = newEmb
-	return newEmb, nil
+	entry := &loadedModel{
+		embedder: newEmb,
+		lastUsed: time.Now(),
+	}
+	if trackInFlight {
+		entry.inFlight = 1
+	}
+	m.models[name] = entry
+	m.mu.Unlock()
+	return entry, nil
+}
+
+func (m *Manager) releaseModel(entry *loadedModel) {
+	m.mu.Lock()
+	entry.inFlight--
+	entry.lastUsed = time.Now()
+	m.mu.Unlock()
 }
 
 func NewCustomEmbedderWithFile(modelPath, onnxPath string, dim int, intraThreads, interThreads int, useGPU bool, gpuEP string) (*CustomEmbedder, error) {
@@ -564,10 +695,6 @@ func NewCustomEmbedder(modelPath string, dim int, intraThreads, interThreads int
 
 func (m *Manager) Embed(requestedName string, docs []string) ([][]float32, error) {
 	name := m.resolveName(requestedName)
-	emb, err := m.GetEmbedder(name)
-	if err != nil {
-		return nil, err
-	}
 
 	results := make([][]float32, len(docs))
 	var toEmbed []string
@@ -590,7 +717,13 @@ func (m *Manager) Embed(requestedName string, docs []string) ([][]float32, error
 	}
 
 	if len(toEmbed) > 0 {
-		embedded, err := emb.Embed(toEmbed)
+		entry, err := m.acquireModel(name, true)
+		if err != nil {
+			return nil, err
+		}
+		defer m.releaseModel(entry)
+
+		embedded, err := entry.embedder.Embed(toEmbed)
 		if err != nil {
 			return nil, err
 		}
@@ -609,12 +742,19 @@ func (m *Manager) Embed(requestedName string, docs []string) ([][]float32, error
 }
 
 func (m *Manager) Close() {
+	m.stopIdleReaper()
+
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, emb := range m.models {
+	toClose := make([]Embedder, 0, len(m.models))
+	for _, entry := range m.models {
+		toClose = append(toClose, entry.embedder)
+	}
+	m.models = make(map[string]*loadedModel)
+	m.mu.Unlock()
+
+	for _, emb := range toClose {
 		emb.Close()
 	}
-	m.models = make(map[string]Embedder)
 }
 
 func (m *Manager) GetActiveModels() []string {

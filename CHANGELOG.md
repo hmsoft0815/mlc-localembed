@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.6.1] - 2026-12-21
+
+### Added
+- **Auto-unload for idle models**: configurable via `server.model_idle_timeout` in `config.yaml` (default `10m`), `MLC_MODEL_IDLE_TIMEOUT`, or `-idle-timeout`. Idle ONNX sessions are safely closed once no in-flight requests remain and reloaded transparently on the next request.
+
 ## [1.6.0] - 2026-12-21
 
 ### Added

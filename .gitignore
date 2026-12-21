@@ -30,3 +30,6 @@ libtokenizers.a
 
 # private Klone (dochub-cli mlcai attach) — nicht Teil dieses Repos
 /.mlcai/
+
+# lokales macOS-Deploy-Skript (nur lokal, nicht auf GitHub)
+scripts/deploy-local-mac.sh
